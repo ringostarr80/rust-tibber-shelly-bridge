@@ -1,3 +1,5 @@
+use crate::http;
+use crate::retry::RetryError;
 use std::error::Error;
 use std::fmt;
 
@@ -5,7 +7,7 @@ use std::fmt;
 pub enum TibberError {
     RequestFailed(reqwest::Error),
     JsonParseFailed(serde_json::Error),
-    ApiError(String),
+    ApiError { message: String, permanent: bool },
     NoHomesFound,
     NoPriceFound,
 }
@@ -15,7 +17,7 @@ impl fmt::Display for TibberError {
         match self {
             TibberError::RequestFailed(_) => write!(f, "HTTP request failed"),
             TibberError::JsonParseFailed(_) => write!(f, "JSON parsing failed"),
-            TibberError::ApiError(messages) => write!(f, "Tibber API error: {}", messages),
+            TibberError::ApiError { message, .. } => write!(f, "Tibber API error: {}", message),
             TibberError::NoHomesFound => write!(f, "No homes found in response"),
             TibberError::NoPriceFound => write!(f, "No home with a current price in response"),
         }
@@ -28,6 +30,16 @@ impl Error for TibberError {
             TibberError::RequestFailed(err) => Some(err),
             TibberError::JsonParseFailed(err) => Some(err),
             _ => None,
+        }
+    }
+}
+
+impl RetryError for TibberError {
+    fn is_permanent(&self) -> bool {
+        match self {
+            TibberError::RequestFailed(err) => http::is_permanent(err),
+            TibberError::ApiError { permanent, .. } => *permanent,
+            _ => false,
         }
     }
 }

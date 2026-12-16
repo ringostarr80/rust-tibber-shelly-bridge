@@ -1,6 +1,6 @@
 use super::error::TibberError;
 use super::types::{PriceResolution, TibberResponse};
-use crate::http::REQUEST_TIMEOUT;
+use crate::http::{self, REQUEST_TIMEOUT};
 
 pub struct TibberClient {
     access_token: String,
@@ -61,7 +61,12 @@ impl TibberClient {
 
         match (price, status_error) {
             // The message names the cause, the status alone does not
-            (Err(TibberError::ApiError(message)), _) => Err(TibberError::ApiError(message)),
+            (Err(TibberError::ApiError { message, permanent }), status_error) => {
+                Err(TibberError::ApiError {
+                    message,
+                    permanent: permanent || status_error.as_ref().is_some_and(http::is_permanent),
+                })
+            }
             (_, Some(status_error)) => Err(status_error.into()),
             (price, None) => price,
         }
@@ -72,6 +77,7 @@ impl TibberClient {
 mod tests {
     use super::*;
     use crate::error::with_causes;
+    use crate::retry::RetryError;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
@@ -149,7 +155,9 @@ mod tests {
 
         let result = price_from_answer("400 Bad Request", body).await;
 
-        assert!(matches!(result, Err(TibberError::ApiError(m)) if m == "Cannot query field"));
+        assert!(
+            matches!(result, Err(TibberError::ApiError { message, .. }) if message == "Cannot query field")
+        );
     }
 
     #[tokio::test]
@@ -175,6 +183,53 @@ mod tests {
             with_causes(&error),
             "JSON parsing failed: expected value at line 1 column 1"
         );
+    }
+
+    const MESSAGE: &str = r#"{"errors":[{"message":"some error"}]}"#;
+
+    #[tokio::test]
+    async fn rejected_request_is_permanent() {
+        for status in ["400 Bad Request", "401 Unauthorized", "404 Not Found"] {
+            for body in ["", MESSAGE] {
+                let error = price_from_answer(status, body).await.unwrap_err();
+
+                assert!(error.is_permanent(), "{status} {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn temporary_http_status_is_not_permanent() {
+        for status in [
+            "408 Request Timeout",
+            "429 Too Many Requests",
+            "500 Internal Server Error",
+            "503 Service Unavailable",
+        ] {
+            for body in ["", MESSAGE] {
+                let error = price_from_answer(status, body).await.unwrap_err();
+
+                assert!(!error.is_permanent(), "{status} {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_url_is_permanent() {
+        let result = client("api.tibber.com".to_string())
+            .get_current_price()
+            .await;
+
+        assert!(result.unwrap_err().is_permanent());
+    }
+
+    #[tokio::test]
+    async fn unreachable_server_is_not_permanent() {
+        let result = client("http://127.0.0.1:1".to_string())
+            .get_current_price()
+            .await;
+
+        assert!(!result.unwrap_err().is_permanent());
     }
 
     #[tokio::test(start_paused = true)]

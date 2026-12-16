@@ -1,3 +1,5 @@
+use crate::http;
+use crate::retry::RetryError;
 use std::error::Error;
 use std::fmt;
 
@@ -21,6 +23,15 @@ impl Error for ShellyError {
         match self {
             ShellyError::RequestFailed(err) => Some(err),
             ShellyError::JsonParseFailed(err) => Some(err),
+        }
+    }
+}
+
+impl RetryError for ShellyError {
+    fn is_permanent(&self) -> bool {
+        match self {
+            ShellyError::RequestFailed(err) => http::is_permanent(err),
+            ShellyError::JsonParseFailed(_) => false,
         }
     }
 }

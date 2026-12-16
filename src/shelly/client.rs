@@ -44,6 +44,7 @@ impl ShellyClient {
 mod tests {
     use super::*;
     use crate::error::with_causes;
+    use crate::retry::RetryError;
     use std::net::TcpListener;
     use tokio::time::{Duration, timeout};
 
@@ -55,6 +56,20 @@ mod tests {
 
         assert!(message.contains("Connection refused"), "{message}");
         assert!(!message.contains("secret"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn unencrypted_url_is_permanent() {
+        let client = ShellyClient::new("token".to_string(), "http://127.0.0.1:1".to_string());
+
+        assert!(client.send_price(0.2866).await.unwrap_err().is_permanent());
+    }
+
+    #[tokio::test]
+    async fn unreachable_server_is_not_permanent() {
+        let client = ShellyClient::new("token".to_string(), "https://127.0.0.1:1".to_string());
+
+        assert!(!client.send_price(0.2866).await.unwrap_err().is_permanent());
     }
 
     #[tokio::test(start_paused = true)]

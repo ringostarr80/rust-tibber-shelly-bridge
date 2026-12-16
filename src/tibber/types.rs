@@ -2,6 +2,7 @@ use std::str::FromStr;
 
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::error::TibberError;
 
@@ -57,6 +58,15 @@ pub struct TibberData {
 #[derive(Debug, Deserialize)]
 pub struct GraphQlError {
     pub message: Option<String>,
+    // GraphQL does not define the content, so an unexpected one must not make the answer unreadable
+    #[serde(default)]
+    pub extensions: Value,
+}
+
+impl GraphQlError {
+    fn is_permanent(&self) -> bool {
+        self.extensions["code"] == "UNAUTHENTICATED"
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,7 +94,10 @@ impl TibberResponse {
             let messages: Vec<_> = errors.filter_map(|e| e.message.as_deref()).collect();
 
             if !messages.is_empty() {
-                TibberError::ApiError(messages.join("; "))
+                TibberError::ApiError {
+                    message: messages.join("; "),
+                    permanent: self.errors.iter().flatten().any(GraphQlError::is_permanent),
+                }
             } else if homes.is_empty() {
                 TibberError::NoHomesFound
             } else {
@@ -97,7 +110,8 @@ impl TibberResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use crate::retry::RetryError;
+    use serde_json::json;
 
     #[test]
     fn reads_resolution_from_setting() {
@@ -241,6 +255,36 @@ mod tests {
             error_message(response),
             "Tibber API error: price unavailable"
         );
+    }
+
+    fn is_permanent(error: Value) -> bool {
+        let response: TibberResponse =
+            serde_json::from_value(json!({ "errors": [error] })).unwrap();
+
+        response.get_price().unwrap_err().is_permanent()
+    }
+
+    #[test]
+    fn invalid_token_is_permanent() {
+        assert!(is_permanent(json!({
+            "message": "invalid token",
+            "extensions": { "code": "UNAUTHENTICATED" },
+        })));
+    }
+
+    #[test]
+    fn other_error_is_not_permanent() {
+        for extensions in [
+            Value::Null,
+            json!({}),
+            json!({ "code": null }),
+            json!({ "code": 500 }),
+            json!({ "code": "INTERNAL_SERVER_ERROR" }),
+        ] {
+            let error = json!({ "message": "some error", "extensions": extensions });
+
+            assert!(!is_permanent(error.clone()), "{error}");
+        }
     }
 
     #[test]
