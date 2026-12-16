@@ -69,7 +69,7 @@ impl Config {
         dotenv: &HashMap<String, String>,
     ) -> Result<Self, ConfigError> {
         Self::from_vars(|name| match var(name) {
-            Ok(value) if !value.is_empty() => Ok(value),
+            Ok(value) if !value.trim().is_empty() => Ok(value),
             Err(error @ VarError::NotUnicode(_)) => Err(error),
             _ => dotenv.get(name).cloned().ok_or(VarError::NotPresent),
         })
@@ -77,7 +77,8 @@ impl Config {
 
     fn from_vars(var: impl Fn(&str) -> Result<String, VarError>) -> Result<Self, ConfigError> {
         let optional = |name| match var(name) {
-            Ok(value) => Ok(Some(value).filter(|value| !value.is_empty())),
+            // A secret often ends with a line break
+            Ok(value) => Ok(Some(value.trim().to_string()).filter(|value| !value.is_empty())),
             Err(VarError::NotPresent) => Ok(None),
             // Drop the original error, it contains the value and thereby possibly a token
             Err(VarError::NotUnicode(_)) => Err(ConfigError::Invalid {
@@ -85,7 +86,17 @@ impl Config {
                 reason: "contains invalid characters".to_string(),
             }),
         };
-        let required = |name| optional(name)?.ok_or(ConfigError::Missing(name));
+        // For tokens and URLs: a line break inside is a mistake, and Url would silently remove it
+        let optional_word = |name| match optional(name)? {
+            Some(value) if value.contains(|c: char| c.is_whitespace() || c.is_control()) => {
+                Err(ConfigError::Invalid {
+                    name,
+                    reason: "contains whitespace or control characters".to_string(),
+                })
+            }
+            value => Ok(value),
+        };
+        let required_word = |name| optional_word(name)?.ok_or(ConfigError::Missing(name));
         let number = |name, default| match optional(name)? {
             Some(value) => value.parse::<u8>().map_err(|_| ConfigError::Invalid {
                 name,
@@ -94,23 +105,19 @@ impl Config {
             None => Ok(default),
         };
         // Both clients send a token, so never let them use an unencrypted connection
-        let https = |name, url: String| {
-            // Url ignores surrounding whitespace, but the clients use the original string
-            let url = url.trim();
-            match Url::parse(url) {
-                Ok(parsed) if parsed.scheme() == "https" => Ok(url.to_string()),
-                _ => Err(ConfigError::Invalid {
-                    name,
-                    reason: "expected a valid https:// URL".to_string(),
-                }),
-            }
+        let https = |name, url: String| match Url::parse(&url) {
+            Ok(parsed) if parsed.scheme() == "https" => Ok(url),
+            _ => Err(ConfigError::Invalid {
+                name,
+                reason: "expected a valid https:// URL".to_string(),
+            }),
         };
 
         // Required: Tibber Access Token
-        let tibber_access_token = required("TIBBER_ACCESS_TOKEN")?;
+        let tibber_access_token = required_word("TIBBER_ACCESS_TOKEN")?;
 
         // Optional: Tibber API URL (default: official API endpoint)
-        let tibber_api_url = match optional("TIBBER_API_URL")? {
+        let tibber_api_url = match optional_word("TIBBER_API_URL")? {
             Some(url) => https("TIBBER_API_URL", url)?,
             None => "https://api.tibber.com/v1-beta/gql".to_string(),
         };
@@ -130,10 +137,10 @@ impl Config {
         };
 
         // Required: Shelly API Token
-        let shelly_api_token = required("SHELLY_API_TOKEN")?;
+        let shelly_api_token = required_word("SHELLY_API_TOKEN")?;
 
         // Required: Shelly API URL
-        let shelly_api_url = https("SHELLY_API_URL", required("SHELLY_API_URL")?)?;
+        let shelly_api_url = https("SHELLY_API_URL", required_word("SHELLY_API_URL")?)?;
 
         // Optional: Max Retries (default: 3)
         let max_retries = number("MAX_RETRIES", 3)?;
@@ -230,16 +237,18 @@ mod tests {
     }
 
     #[test]
-    fn uses_defaults_for_missing_and_empty_variables() {
-        let empty = [
-            ("TIBBER_API_URL", ""),
-            ("TIBBER_PRICE_RESOLUTION", ""),
-            ("MAX_RETRIES", ""),
-            ("RETRY_DELAY_SECONDS", ""),
-        ];
+    fn uses_defaults_for_missing_and_blank_variables() {
+        let blank = |value| {
+            vec![
+                ("TIBBER_API_URL", value),
+                ("TIBBER_PRICE_RESOLUTION", value),
+                ("MAX_RETRIES", value),
+                ("RETRY_DELAY_SECONDS", value),
+            ]
+        };
 
-        for vars in [&[][..], &empty] {
-            let config = load_with(vars).ok().unwrap();
+        for vars in [vec![], blank(""), blank(" \n")] {
+            let config = load_with(&vars).ok().unwrap();
 
             assert_eq!(config.tibber_api_url, "https://api.tibber.com/v1-beta/gql");
             assert_eq!(config.tibber_price_resolution, PriceResolution::Hourly);
@@ -262,19 +271,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_required_variable() {
+    fn rejects_blank_required_variable() {
         for (name, _) in REQUIRED {
-            assert_eq!(
-                load_with(&[(name, "")]).err(),
-                Some(format!("{name} environment variable must be set"))
-            );
+            for value in ["", " ", "\n"] {
+                assert_eq!(
+                    load_with(&[(name, value)]).err(),
+                    Some(format!("{name} environment variable must be set"))
+                );
+            }
         }
     }
 
     #[test]
     fn rejects_invalid_number() {
         for name in ["MAX_RETRIES", "RETRY_DELAY_SECONDS"] {
-            for value in ["abc", "-1", "256", "1.5"] {
+            for value in ["abc", "-1", "256", "1.5", "1 2"] {
                 assert_eq!(
                     load_with(&[(name, value)]).err(),
                     Some(format!(
@@ -300,16 +311,56 @@ mod tests {
     }
 
     #[test]
-    fn removes_whitespace_around_url() {
+    fn removes_whitespace_around_values() {
         let config = load_with(&[
+            ("TIBBER_ACCESS_TOKEN", "tibber-token\n"),
             ("TIBBER_API_URL", " https://tibber.example/gql\t"),
+            ("TIBBER_PRICE_RESOLUTION", "QUARTER_HOURLY\n"),
+            ("SHELLY_API_TOKEN", " shelly-token\r\n"),
             ("SHELLY_API_URL", "https://shelly.example/v2 "),
+            ("MAX_RETRIES", "7\n"),
+            ("RETRY_DELAY_SECONDS", " 9 "),
         ])
         .ok()
         .unwrap();
 
+        assert_eq!(config.tibber_access_token, "tibber-token");
         assert_eq!(config.tibber_api_url, "https://tibber.example/gql");
+        assert_eq!(
+            config.tibber_price_resolution,
+            PriceResolution::QuarterHourly
+        );
+        assert_eq!(config.shelly_api_token, "shelly-token");
         assert_eq!(config.shelly_api_url, "https://shelly.example/v2");
+        assert_eq!(config.max_retries, 7);
+        assert_eq!(config.retry_delay_seconds, 9);
+    }
+
+    #[test]
+    fn rejects_whitespace_and_control_characters_in_tokens_and_urls() {
+        for name in [
+            "TIBBER_ACCESS_TOKEN",
+            "TIBBER_API_URL",
+            "SHELLY_API_TOKEN",
+            "SHELLY_API_URL",
+        ] {
+            for value in [
+                // A misplaced quote in the .env file can pull the next line into the value
+                "https://api.example/v2\nMAX_RETRIES=5",
+                "https://api.example/v2 secret",
+                "https://api.example/\tv2",
+                "https://api.example/v2\u{7f}",
+            ] {
+                assert_eq!(
+                    load_with(&[(name, value)]).err(),
+                    Some(format!(
+                        "{name} environment variable is invalid: \
+                         contains whitespace or control characters"
+                    )),
+                    "{value:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -359,7 +410,7 @@ mod tests {
 
     #[test]
     fn completes_variables_from_dotenv_file() {
-        for vars in [&[][..], &[("MAX_RETRIES", "")]] {
+        for vars in [&[][..], &[("MAX_RETRIES", "")], &[("MAX_RETRIES", " ")]] {
             let vars = [&REQUIRED, vars].concat();
 
             let config = load_sources(&vars, b"MAX_RETRIES=7\n").ok().unwrap();
