@@ -5,6 +5,8 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 
+use reqwest::Url;
+
 use crate::tibber::types::PriceResolution;
 
 #[derive(Debug)]
@@ -91,13 +93,27 @@ impl Config {
             }),
             None => Ok(default),
         };
+        // Both clients send a token, so never let them use an unencrypted connection
+        let https = |name, url: String| {
+            // Url ignores surrounding whitespace, but the clients use the original string
+            let url = url.trim();
+            match Url::parse(url) {
+                Ok(parsed) if parsed.scheme() == "https" => Ok(url.to_string()),
+                _ => Err(ConfigError::Invalid {
+                    name,
+                    reason: "expected a valid https:// URL".to_string(),
+                }),
+            }
+        };
 
         // Required: Tibber Access Token
         let tibber_access_token = required("TIBBER_ACCESS_TOKEN")?;
 
         // Optional: Tibber API URL (default: official API endpoint)
-        let tibber_api_url = optional("TIBBER_API_URL")?
-            .unwrap_or_else(|| "https://api.tibber.com/v1-beta/gql".to_string());
+        let tibber_api_url = match optional("TIBBER_API_URL")? {
+            Some(url) => https("TIBBER_API_URL", url)?,
+            None => "https://api.tibber.com/v1-beta/gql".to_string(),
+        };
 
         // Optional: Tibber Price Resolution (default: hourly prices)
         let tibber_price_resolution = match optional("TIBBER_PRICE_RESOLUTION")? {
@@ -117,7 +133,7 @@ impl Config {
         let shelly_api_token = required("SHELLY_API_TOKEN")?;
 
         // Required: Shelly API URL
-        let shelly_api_url = required("SHELLY_API_URL")?;
+        let shelly_api_url = https("SHELLY_API_URL", required("SHELLY_API_URL")?)?;
 
         // Optional: Max Retries (default: 3)
         let max_retries = number("MAX_RETRIES", 3)?;
@@ -267,6 +283,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rejects_url_without_https() {
+        for name in ["TIBBER_API_URL", "SHELLY_API_URL"] {
+            for value in ["http://api.example", "api.example", "https://"] {
+                assert_eq!(
+                    load_with(&[(name, value)]).err(),
+                    Some(format!(
+                        "{name} environment variable is invalid: expected a valid https:// URL"
+                    ))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn removes_whitespace_around_url() {
+        let config = load_with(&[
+            ("TIBBER_API_URL", " https://tibber.example/gql\t"),
+            ("SHELLY_API_URL", "https://shelly.example/v2 "),
+        ])
+        .ok()
+        .unwrap();
+
+        assert_eq!(config.tibber_api_url, "https://tibber.example/gql");
+        assert_eq!(config.shelly_api_url, "https://shelly.example/v2");
     }
 
     #[test]

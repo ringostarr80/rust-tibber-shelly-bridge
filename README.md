@@ -51,7 +51,7 @@ The tool reads `.env` only from the directory you start it in. Variables set in 
 | `MAX_RETRIES`         | ❌        | `3`     | Number of retry attempts (0 to 255) |
 | `RETRY_DELAY_SECONDS` | ❌        | `5`     | Wait time between retries (0 to 255) |
 
-An empty variable counts as not set.
+An empty variable counts as not set. Both URLs must start with `https://` because the tool sends your tokens to them. If the configuration is incomplete or invalid, the tool logs the problem and exits before it sends a request.
 
 ### Quarter-Hourly Prices
 
