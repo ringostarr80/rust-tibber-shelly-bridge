@@ -36,23 +36,42 @@ pub struct TibberData {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct GraphQlError {
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct TibberResponse {
-    pub data: TibberData,
+    pub data: Option<TibberData>,
+    pub errors: Option<Vec<GraphQlError>>,
 }
 
 impl TibberResponse {
     pub fn get_price(&self) -> Result<(f64, String), TibberError> {
-        self.data
-            .viewer
-            .homes
-            .iter()
-            .find_map(|home| {
-                let subscription = home.current_subscription.as_ref()?;
-                let price = subscription.price_info.as_ref()?.current.as_ref()?;
+        let homes = match &self.data {
+            Some(data) => data.viewer.homes.as_slice(),
+            None => &[],
+        };
 
-                Some((price.total?, price.currency.clone()))
-            })
-            .ok_or(TibberError::NoPriceFound)
+        let price = homes.iter().find_map(|home| {
+            let subscription = home.current_subscription.as_ref()?;
+            let price = subscription.price_info.as_ref()?.current.as_ref()?;
+
+            Some((price.total?, price.currency.clone()))
+        });
+
+        price.ok_or_else(|| {
+            let errors = self.errors.iter().flatten();
+            let messages: Vec<_> = errors.filter_map(|e| e.message.as_deref()).collect();
+
+            if !messages.is_empty() {
+                TibberError::ApiError(messages.join("; "))
+            } else if homes.is_empty() {
+                TibberError::NoHomesFound
+            } else {
+                TibberError::NoPriceFound
+            }
+        })
     }
 }
 
@@ -134,5 +153,96 @@ mod tests {
         let result = response(homes).get_price();
 
         assert!(matches!(result, Err(TibberError::NoPriceFound)));
+    }
+
+    #[test]
+    fn fails_when_there_are_no_homes() {
+        let result = response(json!([])).get_price();
+
+        assert!(matches!(result, Err(TibberError::NoHomesFound)));
+    }
+
+    fn error_message(response: Value) -> String {
+        let response: TibberResponse = serde_json::from_value(response).unwrap();
+
+        response.get_price().unwrap_err().to_string()
+    }
+
+    #[test]
+    fn reports_error_when_data_is_null() {
+        let response = json!({
+            "errors": [{
+                "message": "invalid token",
+                "locations": [{ "line": 1, "column": 3 }],
+                "path": ["viewer"],
+                "extensions": { "code": "UNAUTHENTICATED" },
+            }],
+            "data": null,
+        });
+
+        assert_eq!(error_message(response), "Tibber API error: invalid token");
+    }
+
+    #[test]
+    fn reports_all_errors_when_data_is_missing() {
+        let response = json!({ "errors": [{ "message": "first" }, { "message": "second" }] });
+
+        assert_eq!(error_message(response), "Tibber API error: first; second");
+    }
+
+    #[test]
+    fn reports_error_when_no_home_has_a_price() {
+        let response = json!({
+            "errors": [{ "message": "price unavailable" }],
+            "data": { "viewer": { "homes": [{ "currentSubscription": null }] } },
+        });
+
+        assert_eq!(
+            error_message(response),
+            "Tibber API error: price unavailable"
+        );
+    }
+
+    #[test]
+    fn reads_price_despite_errors() {
+        let response: TibberResponse = serde_json::from_value(json!({
+            "errors": [{ "message": "price unavailable" }],
+            "data": { "viewer": { "homes": [
+                { "currentSubscription": null },
+                home(json!({ "total": 0.2866, "currency": "EUR" })),
+            ] } },
+        }))
+        .unwrap();
+
+        assert_eq!(response.get_price().unwrap(), (0.2866, "EUR".to_string()));
+    }
+
+    fn price_with_errors(errors: Value) -> (f64, String) {
+        let homes = json!([home(json!({ "total": 0.2866, "currency": "EUR" }))]);
+        let response = json!({ "errors": errors, "data": { "viewer": { "homes": homes } } });
+        let response: TibberResponse = serde_json::from_value(response).unwrap();
+
+        response.get_price().unwrap()
+    }
+
+    #[test]
+    fn reads_price_when_errors_are_null() {
+        let price = price_with_errors(Value::Null);
+
+        assert_eq!(price, (0.2866, "EUR".to_string()));
+    }
+
+    #[test]
+    fn reads_price_despite_errors_without_message() {
+        let price = price_with_errors(json!([{}, { "message": null }]));
+
+        assert_eq!(price, (0.2866, "EUR".to_string()));
+    }
+
+    #[test]
+    fn reports_only_errors_with_message() {
+        let response = json!({ "errors": [{}, { "message": "first" }, { "message": null }] });
+
+        assert_eq!(error_message(response), "Tibber API error: first");
     }
 }

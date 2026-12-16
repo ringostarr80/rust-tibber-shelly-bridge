@@ -53,10 +53,6 @@ impl TibberClient {
 
         let tibber_response: TibberResponse = serde_json::from_str(&response)?;
 
-        if tibber_response.data.viewer.homes.is_empty() {
-            return Err(TibberError::NoHomesFound);
-        }
-
         tibber_response.get_price()
     }
 }
