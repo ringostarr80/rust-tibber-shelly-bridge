@@ -1,11 +1,16 @@
+use std::collections::HashMap;
 use std::env::{self, VarError};
 use std::error::Error;
 use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
 
 use crate::tibber::types::PriceResolution;
 
 #[derive(Debug)]
 pub enum ConfigError {
+    DotenvUnreadable(io::Error),
+    DotenvInvalid,
     Missing(&'static str),
     Invalid { name: &'static str, reason: String },
 }
@@ -13,6 +18,11 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ConfigError::DotenvUnreadable(_) => write!(f, ".env file cannot be read"),
+            ConfigError::DotenvInvalid => write!(
+                f,
+                ".env file is invalid: a line cannot be parsed (not shown, it may contain a token)"
+            ),
             ConfigError::Missing(name) => write!(f, "{name} environment variable must be set"),
             ConfigError::Invalid { name, reason } => {
                 write!(f, "{name} environment variable is invalid: {reason}")
@@ -21,7 +31,14 @@ impl fmt::Display for ConfigError {
     }
 }
 
-impl Error for ConfigError {}
+impl Error for ConfigError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            ConfigError::DotenvUnreadable(err) => Some(err),
+            _ => None,
+        }
+    }
+}
 
 pub struct Config {
     pub tibber_access_token: String,
@@ -35,9 +52,25 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
-        let _ = dotenvy::dotenv();
+        let content = read_dotenv(File::open(".env"))?;
+        let dotenv = parse_dotenv(&content)?;
+        // Before dotenvy changes the environment, it replaces variables with invalid characters
+        let config = Self::from_sources(|name| env::var(name), &dotenv)?;
+        // Libraries read variables on their own, e.g. HTTPS_PROXY
+        dotenvy::from_read(content.as_bytes()).map_err(|_| ConfigError::DotenvInvalid)?;
 
-        Self::from_vars(|name| env::var(name))
+        Ok(config)
+    }
+
+    fn from_sources(
+        var: impl Fn(&str) -> Result<String, VarError>,
+        dotenv: &HashMap<String, String>,
+    ) -> Result<Self, ConfigError> {
+        Self::from_vars(|name| match var(name) {
+            Ok(value) if !value.is_empty() => Ok(value),
+            Err(error @ VarError::NotUnicode(_)) => Err(error),
+            _ => dotenv.get(name).cloned().ok_or(VarError::NotPresent),
+        })
     }
 
     fn from_vars(var: impl Fn(&str) -> Result<String, VarError>) -> Result<Self, ConfigError> {
@@ -104,10 +137,39 @@ impl Config {
     }
 }
 
+fn read_dotenv(file: io::Result<impl Read>) -> Result<String, ConfigError> {
+    match file.and_then(io::read_to_string) {
+        // dotenvy's iterator fails on a byte order mark and on whitespace at the end of the file
+        Ok(content) => Ok(content.trim_start_matches('\u{feff}').to_string() + "\n"),
+        Err(error) => match error.kind() {
+            // Docker creates a directory if the file to mount does not exist
+            io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => Ok(String::new()),
+            _ => Err(ConfigError::DotenvUnreadable(error)),
+        },
+    }
+}
+
+fn parse_dotenv(content: &str) -> Result<HashMap<String, String>, ConfigError> {
+    let mut vars = HashMap::new();
+
+    for var in dotenvy::from_read_iter(content.as_bytes()) {
+        // Drop the original error, it contains the line and thereby possibly a token
+        let (name, value) = var.map_err(|_| ConfigError::DotenvInvalid)?;
+        // Setting such a variable panics, and the message contains the value
+        if value.contains('\0') {
+            return Err(ConfigError::DotenvInvalid);
+        }
+        // The first occurrence counts, as in dotenvy
+        vars.entry(name).or_insert(value);
+    }
+
+    Ok(vars)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::error::with_causes;
 
     const REQUIRED: [(&str, &str); 3] = [
         ("TIBBER_ACCESS_TOKEN", "tibber-token"),
@@ -233,5 +295,99 @@ mod tests {
             "TIBBER_ACCESS_TOKEN environment variable is invalid: contains invalid characters"
         );
         assert!(!format!("{error:?}").contains("secret"));
+    }
+
+    fn dotenv(content: &[u8]) -> Result<HashMap<String, String>, ConfigError> {
+        read_dotenv(Ok(content)).and_then(|content| parse_dotenv(&content))
+    }
+
+    /// Loads the variables of the process together with the content of a .env file
+    fn load_sources(vars: &[(&str, &str)], content: &[u8]) -> Result<Config, ConfigError> {
+        let vars: HashMap<_, _> = vars.iter().copied().collect();
+
+        Config::from_sources(
+            |name| {
+                let value = vars.get(name).ok_or(VarError::NotPresent)?;
+                Ok(value.to_string())
+            },
+            &dotenv(content)?,
+        )
+    }
+
+    #[test]
+    fn completes_variables_from_dotenv_file() {
+        for vars in [&[][..], &[("MAX_RETRIES", "")]] {
+            let vars = [&REQUIRED, vars].concat();
+
+            let config = load_sources(&vars, b"MAX_RETRIES=7\n").ok().unwrap();
+
+            assert_eq!(config.max_retries, 7);
+        }
+    }
+
+    #[test]
+    fn prefers_variable_over_dotenv_file() {
+        let vars = [&REQUIRED[..], &[("MAX_RETRIES", "1")]].concat();
+
+        let config = load_sources(&vars, b"MAX_RETRIES=7\n").ok().unwrap();
+
+        assert_eq!(config.max_retries, 1);
+    }
+
+    #[test]
+    fn accepts_dotenv_file_with_harmless_start_or_end() {
+        for content in [
+            "MAX_RETRIES=7",
+            "MAX_RETRIES=7 ",
+            "MAX_RETRIES=7\n ",
+            "MAX_RETRIES=7\r\n\t",
+            "\u{feff}MAX_RETRIES=7\n",
+        ] {
+            let vars = dotenv(content.as_bytes()).unwrap();
+
+            assert_eq!(vars["MAX_RETRIES"], "7", "{content:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_missing_dotenv_file() {
+        let content = read_dotenv(File::open("does/not/exist/.env")).unwrap();
+
+        assert!(parse_dotenv(&content).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ignores_directory_instead_of_dotenv_file() {
+        let content = read_dotenv(File::open("src")).unwrap();
+
+        assert!(parse_dotenv(&content).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_dotenv_file_without_revealing_its_content() {
+        for content in [
+            "TIBBER_ACCESS_TOKEN=secret abc",
+            "TIBBER_ACCESS_TOKEN=\"secret\nMAX_RETRIES=1",
+            "TIBBER_ACCESS_TOKEN secret",
+            "TIBBER_ACCESS_TOKEN=secret\0abc",
+        ] {
+            let error = dotenv(content.as_bytes()).unwrap_err();
+
+            assert_eq!(
+                with_causes(&error),
+                ".env file is invalid: a line cannot be parsed (not shown, it may contain a token)"
+            );
+            assert!(!format!("{error:?}").contains("secret"));
+        }
+    }
+
+    #[test]
+    fn rejects_unreadable_dotenv_file() {
+        let error = dotenv(b"TIBBER_ACCESS_TOKEN=secret\xff").unwrap_err();
+
+        assert_eq!(
+            with_causes(&error),
+            ".env file cannot be read: stream did not contain valid UTF-8"
+        );
     }
 }
