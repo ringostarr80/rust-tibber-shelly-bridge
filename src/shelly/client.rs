@@ -43,8 +43,19 @@ impl ShellyClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::with_causes;
     use std::net::TcpListener;
     use tokio::time::{Duration, timeout};
+
+    #[tokio::test]
+    async fn names_cause_of_failed_request_without_token() {
+        let client = ShellyClient::new("secret".to_string(), "https://127.0.0.1:1".to_string());
+
+        let message = with_causes(&client.send_price(0.2866).await.unwrap_err());
+
+        assert!(message.contains("Connection refused"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn gives_up_when_server_does_not_answer() {

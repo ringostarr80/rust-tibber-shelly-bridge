@@ -1,3 +1,5 @@
+use crate::error::with_causes;
+use std::error::Error;
 use std::future::Future;
 use tokio::time::{Duration, sleep};
 
@@ -9,7 +11,7 @@ pub async fn retry_with_backoff<F, Fut, T, E>(
 where
     F: Fn() -> Fut,
     Fut: Future<Output = Result<T, E>>,
-    E: std::fmt::Display,
+    E: Error,
 {
     // 1. try
     let mut last_error = match operation().await {
@@ -23,7 +25,7 @@ where
             "Retry attempt {}/{} after error: {}",
             attempt,
             max_retries,
-            last_error.as_ref().unwrap()
+            with_causes(last_error.as_ref().unwrap())
         );
 
         sleep(Duration::from_secs(delay_seconds as u64)).await;

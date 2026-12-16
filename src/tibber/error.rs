@@ -13,8 +13,8 @@ pub enum TibberError {
 impl fmt::Display for TibberError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TibberError::RequestFailed(err) => write!(f, "HTTP request failed: {}", err),
-            TibberError::JsonParseFailed(err) => write!(f, "JSON parsing failed: {}", err),
+            TibberError::RequestFailed(_) => write!(f, "HTTP request failed"),
+            TibberError::JsonParseFailed(_) => write!(f, "JSON parsing failed"),
             TibberError::ApiError(messages) => write!(f, "Tibber API error: {}", messages),
             TibberError::NoHomesFound => write!(f, "No homes found in response"),
             TibberError::NoPriceFound => write!(f, "No home with a current price in response"),

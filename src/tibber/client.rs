@@ -71,6 +71,7 @@ impl TibberClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::with_causes;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
@@ -149,6 +150,31 @@ mod tests {
         let result = price_from_answer("400 Bad Request", body).await;
 
         assert!(matches!(result, Err(TibberError::ApiError(m)) if m == "Cannot query field"));
+    }
+
+    #[tokio::test]
+    async fn names_cause_of_failed_request_once() {
+        let error = client("http://127.0.0.1:1".to_string())
+            .get_current_price()
+            .await
+            .unwrap_err();
+
+        let message = with_causes(&error);
+
+        assert!(message.contains("Connection refused"), "{message}");
+        assert_eq!(message.matches("error sending request").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn names_cause_of_unreadable_answer_once() {
+        let error = price_from_answer("200 OK", "<html></html>")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            with_causes(&error),
+            "JSON parsing failed: expected value at line 1 column 1"
+        );
     }
 
     #[tokio::test(start_paused = true)]

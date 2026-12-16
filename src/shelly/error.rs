@@ -10,8 +10,8 @@ pub enum ShellyError {
 impl fmt::Display for ShellyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ShellyError::RequestFailed(err) => write!(f, "HTTP request failed: {}", err),
-            ShellyError::JsonParseFailed(err) => write!(f, "JSON parsing failed: {}", err),
+            ShellyError::RequestFailed(_) => write!(f, "HTTP request failed"),
+            ShellyError::JsonParseFailed(_) => write!(f, "JSON parsing failed"),
         }
     }
 }

@@ -1,18 +1,32 @@
 mod config;
+mod error;
 mod http;
 mod retry;
 mod shelly;
 mod tibber;
 
 use config::Config;
+use error::with_causes;
 use retry::retry_with_backoff;
 use shelly::client::ShellyClient;
+use std::error::Error;
+use std::process::ExitCode;
 use tibber::client::TibberClient;
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log::error!("{}", with_causes(error.as_ref()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
     let config = Config::load();
 
     let tibber_client = TibberClient::new(
