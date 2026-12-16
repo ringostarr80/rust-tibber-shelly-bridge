@@ -16,7 +16,7 @@ impl TibberClient {
         }
     }
 
-    pub async fn get_current_price(&self) -> Result<TibberResponse, TibberError> {
+    pub async fn get_current_price(&self) -> Result<(f64, String), TibberError> {
         let query = r#"{
   viewer {
     homes {
@@ -53,6 +53,6 @@ impl TibberClient {
             return Err(TibberError::NoHomesFound);
         }
 
-        Ok(tibber_response)
+        tibber_response.get_price()
     }
 }

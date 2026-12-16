@@ -6,6 +6,7 @@ pub enum TibberError {
     RequestFailed(reqwest::Error),
     JsonParseFailed(serde_json::Error),
     NoHomesFound,
+    NoPriceFound,
 }
 
 impl fmt::Display for TibberError {
@@ -14,6 +15,7 @@ impl fmt::Display for TibberError {
             TibberError::RequestFailed(err) => write!(f, "HTTP request failed: {}", err),
             TibberError::JsonParseFailed(err) => write!(f, "JSON parsing failed: {}", err),
             TibberError::NoHomesFound => write!(f, "No homes found in response"),
+            TibberError::NoPriceFound => write!(f, "No home with a current price in response"),
         }
     }
 }

@@ -15,14 +15,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
 
     let tibber_client = TibberClient::new(config.tibber_access_token, config.tibber_api_url);
-    let tibber_response = retry_with_backoff(
+    let (price, currency) = retry_with_backoff(
         || tibber_client.get_current_price(),
         config.max_retries,
         config.retry_delay_seconds,
     )
     .await?;
 
-    let (price, currency) = tibber_response.get_price();
     log::info!("Current price from Tibber: {} {}", price, currency);
 
     let shelly_client = ShellyClient::new(config.shelly_api_token, config.shelly_api_url);
