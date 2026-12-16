@@ -5,6 +5,9 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 // Incomplete on purpose, so that the tool never sends a request
 const DOTENV: &str = "TIBBER_ACCESS_TOKEN=token-from-file\n";
@@ -63,5 +66,26 @@ fn reads_dotenv_file_only_from_start_directory() {
     assert!(
         log_in_child.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
         "{log_in_child}"
+    );
+}
+
+#[test]
+fn rejects_named_pipe_instead_of_waiting_for_its_content() {
+    let dir = create_dir("named_pipe");
+    let pipe = dir.join(".env");
+    // Left over from the previous run
+    let _ = fs::remove_file(&pipe);
+    let created = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(created.success());
+
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(run_and_fail(&dir, &[])));
+    let log = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("tool is still waiting for the pipe");
+
+    assert!(
+        log.contains(".env file cannot be read: not a regular file"),
+        "{log}"
     );
 }

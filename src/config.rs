@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::env::{self, VarError};
 use std::error::Error;
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
 
 use reqwest::Url;
@@ -58,7 +58,7 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
-        let content = read_dotenv(File::open(".env"))?;
+        let content = read_dotenv(open_dotenv(".env"))?;
         let dotenv = parse_dotenv(&content)?;
         // Before dotenvy changes the environment, it replaces variables with invalid characters
         let config = Self::from_sources(|name| env::var(name), &dotenv)?;
@@ -162,6 +162,16 @@ impl Config {
             retry_delay_seconds,
         })
     }
+}
+
+fn open_dotenv(path: &str) -> io::Result<File> {
+    let metadata = fs::metadata(path)?;
+    // Check before opening, a named pipe blocks until another program writes to it
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err(io::Error::other("not a regular file"));
+    }
+
+    File::open(path)
 }
 
 fn read_dotenv(file: io::Result<impl Read>) -> Result<String, ConfigError> {
@@ -451,14 +461,14 @@ mod tests {
 
     #[test]
     fn accepts_missing_dotenv_file() {
-        let content = read_dotenv(File::open("does/not/exist/.env")).unwrap();
+        let content = read_dotenv(open_dotenv("does/not/exist/.env")).unwrap();
 
         assert!(parse_dotenv(&content).unwrap().is_empty());
     }
 
     #[test]
     fn ignores_directory_instead_of_dotenv_file() {
-        let content = read_dotenv(File::open("src")).unwrap();
+        let content = read_dotenv(open_dotenv("src")).unwrap();
 
         assert!(parse_dotenv(&content).unwrap().is_empty());
     }
