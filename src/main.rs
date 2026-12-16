@@ -15,7 +15,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = Config::load();
 
-    let tibber_client = TibberClient::new(config.tibber_access_token, config.tibber_api_url);
+    let tibber_client = TibberClient::new(
+        config.tibber_access_token,
+        config.tibber_api_url,
+        config.tibber_price_resolution,
+    );
     let (price, currency) = retry_with_backoff(
         || tibber_client.get_current_price(),
         config.max_retries,

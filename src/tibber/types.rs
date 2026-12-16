@@ -1,6 +1,25 @@
-use serde::Deserialize;
+use std::str::FromStr;
+
+use serde::de::IntoDeserializer;
+use serde::{Deserialize, Serialize};
 
 use super::error::TibberError;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PriceResolution {
+    #[default]
+    Hourly,
+    QuarterHourly,
+}
+
+impl FromStr for PriceResolution {
+    type Err = serde::de::value::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::deserialize(value.into_deserializer())
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Price {
@@ -79,6 +98,27 @@ impl TibberResponse {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn reads_resolution_from_setting() {
+        assert_eq!("HOURLY".parse(), Ok(PriceResolution::Hourly));
+        assert_eq!("QUARTER_HOURLY".parse(), Ok(PriceResolution::QuarterHourly));
+    }
+
+    #[test]
+    fn rejects_unknown_resolution() {
+        let error = "quarterly".parse::<PriceResolution>().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "unknown variant `quarterly`, expected `HOURLY` or `QUARTER_HOURLY`"
+        );
+    }
+
+    #[test]
+    fn uses_hourly_prices_by_default() {
+        assert_eq!(PriceResolution::default(), PriceResolution::Hourly);
+    }
 
     fn response(homes: Value) -> TibberResponse {
         serde_json::from_value(json!({ "data": { "viewer": { "homes": homes } } })).unwrap()

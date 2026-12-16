@@ -43,10 +43,15 @@ The tool uses environment variables for configuration. The easiest way is to cop
 |-----------------------|----------|---------|-------------|
 | `TIBBER_ACCESS_TOKEN` | ✅       | -       | Your Tibber API token |
 | `TIBBER_API_URL`      | ❌        | `https://api.tibber.com/v1-beta/gql` | Tibber GraphQL endpoint |
+| `TIBBER_PRICE_RESOLUTION` | ❌    | `HOURLY` | `HOURLY` or `QUARTER_HOURLY`, see below |
 | `SHELLY_API_TOKEN`    | ✅       | -       | Your Shelly API token |
 | `SHELLY_API_URL`      | ✅       | -       | Shelly API endpoint |
 | `MAX_RETRIES`         | ❌        | `3`     | Number of retry attempts |
 | `RETRY_DELAY_SECONDS` | ❌        | `5`     | Wait time between retries |
+
+### Quarter-Hourly Prices
+
+Set `TIBBER_PRICE_RESOLUTION` to `QUARTER_HOURLY` if Tibber bills you per quarter hour. The tool sends the price once per run, so run it at least every 15 minutes. Otherwise Shelly keeps using an outdated price.
 
 ## Usage
 

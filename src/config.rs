@@ -1,8 +1,11 @@
 use std::env;
 
+use crate::tibber::types::PriceResolution;
+
 pub struct Config {
     pub tibber_access_token: String,
     pub tibber_api_url: String,
+    pub tibber_price_resolution: PriceResolution,
     pub shelly_api_token: String,
     pub shelly_api_url: String,
     pub max_retries: u8,
@@ -20,6 +23,14 @@ impl Config {
         // Optional: Tibber API URL (default: official API endpoint)
         let tibber_api_url = env::var("TIBBER_API_URL")
             .unwrap_or_else(|_| "https://api.tibber.com/v1-beta/gql".to_string());
+
+        // Optional: Tibber Price Resolution (default: hourly prices)
+        let tibber_price_resolution = env::var("TIBBER_PRICE_RESOLUTION")
+            .map(|v| {
+                v.parse()
+                    .expect("TIBBER_PRICE_RESOLUTION environment variable is invalid")
+            })
+            .unwrap_or_default();
 
         // Required: Shelly API Token
         let shelly_api_token = env::var("SHELLY_API_TOKEN")
@@ -44,6 +55,7 @@ impl Config {
         Self {
             tibber_access_token,
             tibber_api_url,
+            tibber_price_resolution,
             shelly_api_token,
             shelly_api_url,
             max_retries,

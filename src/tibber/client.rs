@@ -1,18 +1,20 @@
 use super::error::TibberError;
-use super::types::TibberResponse;
+use super::types::{PriceResolution, TibberResponse};
 use crate::http::REQUEST_TIMEOUT;
 
 pub struct TibberClient {
     access_token: String,
     api_url: String,
+    price_resolution: PriceResolution,
     client: reqwest::Client,
 }
 
 impl TibberClient {
-    pub fn new(access_token: String, api_url: String) -> Self {
+    pub fn new(access_token: String, api_url: String, price_resolution: PriceResolution) -> Self {
         Self {
             access_token,
             api_url,
+            price_resolution,
             client: reqwest::Client::builder()
                 .timeout(REQUEST_TIMEOUT)
                 .build()
@@ -21,11 +23,11 @@ impl TibberClient {
     }
 
     pub async fn get_current_price(&self) -> Result<(f64, String), TibberError> {
-        let query = r#"{
+        let query = r#"query($resolution: PriceInfoResolution!) {
   viewer {
     homes {
       currentSubscription{
-        priceInfo{
+        priceInfo(resolution: $resolution) {
           current{
             total
             currency
@@ -37,7 +39,8 @@ impl TibberClient {
 }"#;
 
         let body = serde_json::json!({
-            "query": query
+            "query": query,
+            "variables": { "resolution": self.price_resolution }
         });
 
         let response = self
@@ -68,31 +71,54 @@ impl TibberClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Write, copy, sink};
+    use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::thread;
+    use std::thread::{self, JoinHandle};
+    use tokio::task::spawn_blocking;
     use tokio::time::{Duration, timeout};
 
     const PRICE: &str = r#"{"data":{"viewer":{"homes":[{"currentSubscription":{"priceInfo":{"current":{"total":0.2866,"currency":"EUR"}}}}]}}}"#;
 
-    async fn price_from_answer(status: &str, body: &str) -> Result<(f64, String), TibberError> {
+    fn client(url: String) -> TibberClient {
+        TibberClient::new("token".to_string(), url, PriceResolution::QuarterHourly)
+    }
+
+    fn serve(status: &str, body: &str) -> (String, JoinHandle<String>) {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
         let length = body.len();
         let answer = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
 
-        thread::spawn(move || {
+        let request = thread::spawn(move || {
             let (mut stream, _) = server.accept().unwrap();
+            let mut request = String::new();
             // Wait for the request, the client rejects an answer that comes before it
             stream.peek(&mut [0]).unwrap();
             stream.write_all(answer.as_bytes()).unwrap();
             // Closing with unread data would reset the connection before the client has the answer
-            copy(&mut stream, &mut sink()).unwrap();
+            stream.read_to_string(&mut request).unwrap();
+            request
         });
 
-        TibberClient::new("token".to_string(), url)
-            .get_current_price()
-            .await
+        (url, request)
+    }
+
+    async fn price_from_answer(status: &str, body: &str) -> Result<(f64, String), TibberError> {
+        let (url, _) = serve(status, body);
+
+        client(url).get_current_price().await
+    }
+
+    #[tokio::test]
+    async fn asks_for_price_in_configured_resolution() {
+        let (url, request) = serve("200 OK", PRICE);
+
+        client(url).get_current_price().await.unwrap();
+
+        // The server reads until the client closes the connection, so do not block the client
+        let request = spawn_blocking(|| request.join().unwrap()).await.unwrap();
+        assert!(request.contains("priceInfo(resolution: $resolution)"));
+        assert!(request.contains(r#""variables":{"resolution":"QUARTER_HOURLY"}"#));
     }
 
     #[tokio::test]
@@ -129,9 +155,8 @@ mod tests {
     async fn gives_up_when_server_does_not_answer() {
         let silent_server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", silent_server.local_addr().unwrap());
-        let client = TibberClient::new("token".to_string(), url);
 
-        let result = timeout(Duration::from_secs(60), client.get_current_price())
+        let result = timeout(Duration::from_secs(60), client(url).get_current_price())
             .await
             .expect("request is still waiting for an answer");
 
