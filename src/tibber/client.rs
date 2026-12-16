@@ -1,5 +1,6 @@
 use super::error::TibberError;
 use super::types::TibberResponse;
+use crate::http::REQUEST_TIMEOUT;
 
 pub struct TibberClient {
     access_token: String,
@@ -12,7 +13,10 @@ impl TibberClient {
         Self {
             access_token,
             api_url,
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .expect("failed to build HTTP client"),
         }
     }
 
@@ -54,5 +58,25 @@ impl TibberClient {
         }
 
         tibber_response.get_price()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use tokio::time::{Duration, timeout};
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_when_server_does_not_answer() {
+        let silent_server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", silent_server.local_addr().unwrap());
+        let client = TibberClient::new("token".to_string(), url);
+
+        let result = timeout(Duration::from_secs(60), client.get_current_price())
+            .await
+            .expect("request is still waiting for an answer");
+
+        assert!(matches!(result, Err(TibberError::RequestFailed(e)) if e.is_timeout()));
     }
 }

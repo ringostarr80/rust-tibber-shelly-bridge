@@ -1,5 +1,6 @@
 use super::error::ShellyError;
 use super::types::ShellyRequest;
+use crate::http::REQUEST_TIMEOUT;
 
 pub struct ShellyClient {
     api_token: String,
@@ -15,6 +16,7 @@ impl ShellyClient {
             // The API token is part of the URL, so never send it unencrypted
             client: reqwest::Client::builder()
                 .https_only(true)
+                .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build HTTP client"),
         }
@@ -35,5 +37,25 @@ impl ShellyClient {
             .map_err(reqwest::Error::without_url)?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use tokio::time::{Duration, timeout};
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_when_server_does_not_answer() {
+        let silent_server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}", silent_server.local_addr().unwrap());
+        let client = ShellyClient::new("token".to_string(), url);
+
+        let result = timeout(Duration::from_secs(60), client.send_price(0.2866))
+            .await
+            .expect("request is still waiting for an answer");
+
+        assert!(matches!(result, Err(ShellyError::RequestFailed(e)) if e.is_timeout()));
     }
 }
