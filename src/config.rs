@@ -13,6 +13,7 @@ use crate::tibber::types::PriceResolution;
 pub enum ConfigError {
     DotenvUnreadable(io::Error),
     DotenvInvalid,
+    DotenvRepeated(String),
     Missing(&'static str),
     Invalid { name: &'static str, reason: String },
 }
@@ -25,6 +26,9 @@ impl fmt::Display for ConfigError {
                 f,
                 ".env file is invalid: a line cannot be parsed (not shown, it may contain a token)"
             ),
+            ConfigError::DotenvRepeated(name) => {
+                write!(f, ".env file is invalid: {name} is set more than once")
+            }
             ConfigError::Missing(name) => write!(f, "{name} environment variable must be set"),
             ConfigError::Invalid { name, reason } => {
                 write!(f, "{name} environment variable is invalid: {reason}")
@@ -182,8 +186,10 @@ fn parse_dotenv(content: &str) -> Result<HashMap<String, String>, ConfigError> {
         if value.contains('\0') {
             return Err(ConfigError::DotenvInvalid);
         }
-        // The first occurrence counts, as in dotenvy
-        vars.entry(name).or_insert(value);
+        // dotenvy sets the first value, but inserts the last one where another value refers to $NAME
+        if vars.insert(name.clone(), value).is_some() {
+            return Err(ConfigError::DotenvRepeated(name));
+        }
     }
 
     Ok(vars)
@@ -472,6 +478,22 @@ mod tests {
                 ".env file is invalid: a line cannot be parsed (not shown, it may contain a token)"
             );
             assert!(!format!("{error:?}").contains("secret"));
+        }
+    }
+
+    #[test]
+    fn rejects_repeated_name_in_dotenv_file() {
+        for content in [
+            "MAX_RETRIES=1\nMAX_RETRIES=2",
+            "MAX_RETRIES=1\nMAX_RETRIES=1",
+            "MAX_RETRIES=\"\"\nRETRY_DELAY_SECONDS=5\nMAX_RETRIES=2",
+            "MAX_RETRIES=1\nexport MAX_RETRIES=2",
+        ] {
+            assert_eq!(
+                dotenv(content.as_bytes()).map_err(|error| with_causes(&error)),
+                Err(".env file is invalid: MAX_RETRIES is set more than once".to_string()),
+                "{content:?}"
+            );
         }
     }
 
