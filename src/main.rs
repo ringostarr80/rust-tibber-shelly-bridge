@@ -27,7 +27,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let config = Config::load();
+    let config = Config::load()?;
 
     let tibber_client = TibberClient::new(
         config.tibber_access_token,

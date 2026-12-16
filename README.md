@@ -46,8 +46,10 @@ The tool uses environment variables for configuration. The easiest way is to cop
 | `TIBBER_PRICE_RESOLUTION` | ❌    | `HOURLY` | `HOURLY` or `QUARTER_HOURLY`, see below |
 | `SHELLY_API_TOKEN`    | ✅       | -       | Your Shelly API token |
 | `SHELLY_API_URL`      | ✅       | -       | Shelly API endpoint |
-| `MAX_RETRIES`         | ❌        | `3`     | Number of retry attempts |
-| `RETRY_DELAY_SECONDS` | ❌        | `5`     | Wait time between retries |
+| `MAX_RETRIES`         | ❌        | `3`     | Number of retry attempts (0 to 255) |
+| `RETRY_DELAY_SECONDS` | ❌        | `5`     | Wait time between retries (0 to 255) |
+
+An empty variable counts as not set.
 
 ### Quarter-Hourly Prices
 
