@@ -18,35 +18,28 @@ where
     Fut: Future<Output = Result<T, E>>,
     E: RetryError,
 {
-    // 1. try
-    let mut last_error = match operation().await {
-        Ok(result) => return Ok(result),
-        Err(e) => Some(e),
-    };
+    let mut attempt = 0;
 
-    // retries
-    for attempt in 1..=max_retries {
-        if last_error.as_ref().is_some_and(E::is_permanent) {
-            break;
+    loop {
+        let error = match operation().await {
+            Ok(result) => return Ok(result),
+            Err(error) => error,
+        };
+
+        if attempt == max_retries || error.is_permanent() {
+            return Err(error);
         }
 
+        attempt += 1;
         log::warn!(
             "Retry attempt {}/{} after error: {}",
             attempt,
             max_retries,
-            with_causes(last_error.as_ref().unwrap())
+            with_causes(&error)
         );
 
         sleep(Duration::from_secs(delay_seconds as u64)).await;
-
-        last_error = match operation().await {
-            Ok(result) => return Ok(result),
-            Err(e) => Some(e),
-        };
     }
-
-    // All retries failed or would be pointless, return last error
-    Err(last_error.unwrap())
 }
 
 #[cfg(test)]
@@ -54,6 +47,7 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::fmt;
+    use tokio::time::Instant;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum TestError {
@@ -115,5 +109,23 @@ mod tests {
         let results = [Err(TestError::Temporary), permanent, permanent, permanent];
 
         assert_eq!(run(&results).await, (permanent, 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_before_every_retry() {
+        for max_retries in [0, 1, u8::MAX] {
+            let attempts = Cell::new(0);
+            let operation = || {
+                attempts.set(attempts.get() + 1);
+                async { Err::<(), _>(TestError::Temporary) }
+            };
+            let start = Instant::now();
+
+            let result = retry_with_backoff(operation, max_retries, 5).await;
+
+            assert_eq!(result, Err(TestError::Temporary));
+            assert_eq!(attempts.get(), u64::from(max_retries) + 1);
+            assert_eq!(start.elapsed().as_secs(), u64::from(max_retries) * 5);
+        }
     }
 }
