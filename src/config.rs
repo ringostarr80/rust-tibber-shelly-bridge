@@ -218,7 +218,7 @@ fn read_dotenv(file: io::Result<impl Read>) -> Result<Option<String>, ConfigErro
     match file.and_then(io::read_to_string) {
         // dotenvy's iterator fails on a byte order mark and on whitespace at the end of the file
         Ok(content) => Ok(Some(
-            content.trim_start_matches('\u{feff}').to_string() + "\n",
+            shorten_space_before_hash(content.trim_start_matches('\u{feff}')) + "\n",
         )),
         Err(error) => match error.kind() {
             io::ErrorKind::NotFound => Ok(None),
@@ -230,6 +230,21 @@ fn read_dotenv(file: io::Result<impl Read>) -> Result<Option<String>, ConfigErro
             _ => Err(ConfigError::DotenvUnreadable(error)),
         },
     }
+}
+
+/// dotenvy misses a comment after an even number of spaces, so a quote in it would hide the next lines
+fn shorten_space_before_hash(content: &str) -> String {
+    // The characters that dotenvy accepts before a comment
+    let is_space = |c: char| c.is_whitespace() && c != '\n' && c != '\r';
+
+    content
+        .split('#')
+        .map(|part| match part.trim_end_matches(is_space) {
+            trimmed if trimmed.len() < part.len() => format!("{trimmed} "),
+            _ => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("#")
 }
 
 /// Many tools also read the .env file of a parent directory, so the user may expect this here too
@@ -512,6 +527,42 @@ mod tests {
             let vars = dotenv(content.as_bytes()).unwrap();
 
             assert_eq!(vars["MAX_RETRIES"], "7", "{content:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_quote_in_comment_after_value() {
+        for space in [" ", "  ", "    ", "\t\t", " \t", "\u{a0} "] {
+            for comment in ["# don't share", "# 5\" display"] {
+                // A second quote used to hide the lines in between, a missing one made the file invalid
+                for end in ["", "# it's 5\" wide\n"] {
+                    let content =
+                        format!("TIBBER_ACCESS_TOKEN=token{space}{comment}\nMAX_RETRIES=7\n{end}");
+
+                    let vars = dotenv(content.as_bytes())
+                        .unwrap_or_else(|error| panic!("{content:?}: {error}"));
+
+                    assert_eq!(vars["TIBBER_ACCESS_TOKEN"], "token", "{content:?}");
+                    assert_eq!(
+                        vars.get("MAX_RETRIES").map(String::as_str),
+                        Some("7"),
+                        "{content:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_hash_inside_value() {
+        for (content, value) in [
+            ("TIBBER_ACCESS_TOKEN=to#ken", "to#ken"),
+            ("TIBBER_ACCESS_TOKEN=token#", "token#"),
+            ("TIBBER_ACCESS_TOKEN='#token'  # comment", "#token"),
+        ] {
+            let vars = dotenv(content.as_bytes()).unwrap();
+
+            assert_eq!(vars["TIBBER_ACCESS_TOKEN"], value, "{content:?}");
         }
     }
 
