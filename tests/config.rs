@@ -3,11 +3,14 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+const TOOL: &str = env!("CARGO_BIN_EXE_rust-tibber-shelly-bridge");
 
 // Incomplete on purpose, so that the tool never sends a request
 const DOTENV: &str = "TIBBER_ACCESS_TOKEN=token-from-file\n";
@@ -18,17 +21,35 @@ fn create_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Starts the tool in `dir` with nothing but `vars` in the environment and returns its log
-fn run_and_fail(dir: &Path, vars: &[(&str, &OsStr)]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_rust-tibber-shelly-bridge"))
-        .current_dir(dir)
-        .env_clear()
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap();
+fn log_of_failure(command: &mut Command) -> String {
+    let output = command.output().unwrap();
 
     assert!(!output.status.success());
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Starts the tool in `dir` with nothing but `vars` in the environment and returns its log
+fn run_and_fail(dir: &Path, vars: &[(&str, &OsStr)]) -> String {
+    log_of_failure(
+        Command::new(TOOL)
+            .current_dir(dir)
+            .env_clear()
+            .envs(vars.iter().copied()),
+    )
+}
+
+/// Starts the tool in `dir` while `locked` is inaccessible and returns its log
+fn run_and_fail_without_access(dir: &Path, locked: &Path) -> String {
+    // Nobody can enter a locked directory, so the shell enters `dir` first
+    let script = r#"/bin/chmod 0 "$1"; "$0"; status=$?; /bin/chmod 700 "$1"; exit $status"#;
+
+    log_of_failure(
+        Command::new("/bin/sh")
+            .args(["-c", script, TOOL])
+            .arg(locked)
+            .current_dir(dir)
+            .env_clear(),
+    )
 }
 
 #[test]
@@ -66,6 +87,35 @@ fn reads_dotenv_file_only_from_start_directory() {
     assert!(
         log_in_child.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
         "{log_in_child}"
+    );
+}
+
+#[test]
+fn accepts_start_directory_without_access() {
+    let dir = create_dir("no_access");
+
+    let log = run_and_fail_without_access(&dir, &dir);
+
+    assert!(
+        log.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
+        "{log}"
+    );
+}
+
+#[test]
+fn rejects_link_to_dotenv_file_without_access() {
+    let dir = create_dir("link_without_access");
+    let locked = create_dir("link_without_access/locked");
+    fs::write(locked.join(".env"), DOTENV).unwrap();
+    // Left over from the previous run
+    let _ = fs::remove_file(dir.join(".env"));
+    symlink("locked/.env", dir.join(".env")).unwrap();
+
+    let log = run_and_fail_without_access(&dir, &locked);
+
+    assert!(
+        log.contains(".env file cannot be read: Permission denied"),
+        "{log}"
     );
 }
 

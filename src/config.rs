@@ -165,6 +165,14 @@ impl Config {
 }
 
 fn open_dotenv(path: &str) -> io::Result<File> {
+    // Without access to the directory, the file counts as missing. This check does not follow links,
+    // so a link to a file without access is still an error
+    if let Err(error) = fs::symlink_metadata(path)
+        && error.kind() == io::ErrorKind::PermissionDenied
+    {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+
     let metadata = fs::metadata(path)?;
     // Check before opening, a named pipe blocks until another program writes to it
     if !metadata.is_file() && !metadata.is_dir() {
