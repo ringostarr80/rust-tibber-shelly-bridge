@@ -1,11 +1,13 @@
 use crate::http;
 use crate::retry::RetryError;
+use reqwest::StatusCode;
 use std::error::Error;
 use std::fmt;
 
 #[derive(Debug)]
 pub enum TibberError {
     RequestFailed(reqwest::Error),
+    Redirected(StatusCode),
     JsonParseFailed(serde_json::Error),
     ApiError { message: String, permanent: bool },
     NoHomesFound,
@@ -16,6 +18,10 @@ impl fmt::Display for TibberError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TibberError::RequestFailed(_) => write!(f, "HTTP request failed"),
+            TibberError::Redirected(status) => write!(
+                f,
+                "Tibber API answered with a redirect ({status}), which is not followed"
+            ),
             TibberError::JsonParseFailed(_) => write!(f, "JSON parsing failed"),
             TibberError::ApiError { message, .. } => write!(f, "Tibber API error: {}", message),
             TibberError::NoHomesFound => write!(f, "No homes found in response"),

@@ -1,6 +1,7 @@
 use super::error::TibberError;
 use super::types::{PriceResolution, TibberResponse};
 use crate::http::{self, REQUEST_TIMEOUT};
+use reqwest::redirect::Policy;
 
 pub struct TibberClient {
     access_token: String,
@@ -15,7 +16,9 @@ impl TibberClient {
             access_token,
             api_url,
             price_resolution,
+            // A redirect may lead to an unencrypted address, where anyone could forge the price
             client: reqwest::Client::builder()
+                .redirect(Policy::none())
                 .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build HTTP client"),
@@ -51,6 +54,11 @@ impl TibberClient {
             .json(&body)
             .send()
             .await?;
+
+        // Not covered by error_for_status, which only reports 4xx and 5xx
+        if response.status().is_redirection() {
+            return Err(TibberError::Redirected(response.status()));
+        }
 
         let status_error = response.error_for_status_ref().err();
         let body = response.text().await?;
@@ -147,6 +155,38 @@ mod tests {
         let result = price_from_answer("500 Internal Server Error", PRICE).await;
 
         assert!(matches!(result, Err(TibberError::RequestFailed(e)) if e.status().unwrap() == 500));
+    }
+
+    #[tokio::test]
+    async fn does_not_follow_redirect() {
+        for status in [
+            "301 Moved Permanently",
+            "302 Found",
+            "303 See Other",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
+            let (target, _) = serve("200 OK", PRICE);
+            let redirect = format!("{status}\r\nLocation: {target}");
+
+            let error = price_from_answer(&redirect, "").await.unwrap_err();
+
+            assert_eq!(
+                with_causes(&error),
+                format!("Tibber API answered with a redirect ({status}), which is not followed")
+            );
+            assert!(!error.is_permanent(), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_price_from_redirect_without_target() {
+        let error = price_from_answer("302 Found", PRICE).await.unwrap_err();
+
+        assert_eq!(
+            with_causes(&error),
+            "Tibber API answered with a redirect (302 Found), which is not followed"
+        );
     }
 
     #[tokio::test]
