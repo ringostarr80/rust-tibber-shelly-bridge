@@ -51,7 +51,7 @@ The tool reads `.env` only from the directory you start it in. If there is no su
 | `MAX_RETRIES`         | ❌        | `3`     | Number of retry attempts (0 to 255) |
 | `RETRY_DELAY_SECONDS` | ❌        | `5`     | Wait time between retries (0 to 255) |
 
-A variable that is empty or contains only whitespace counts as not set. Whitespace at the start or end of a value is ignored. Tokens and URLs must not contain any other whitespace. Both URLs must start with `https://` because the tool sends your tokens to them. If the configuration is incomplete or invalid, the tool logs the problem and exits before it sends a request.
+A variable that is empty or contains only whitespace counts as not set. Whitespace at the start or end of a value is ignored. Tokens and URLs must not contain any other whitespace. Both URLs must start with `https://` because the tool sends your tokens to them. They must point directly to the API because the tool does not follow redirects. If the configuration is incomplete or invalid, the tool logs the problem and exits before it sends a request.
 
 ### Quarter-Hourly Prices
 

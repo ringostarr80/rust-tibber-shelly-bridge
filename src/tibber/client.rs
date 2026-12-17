@@ -85,10 +85,9 @@ impl TibberClient {
 mod tests {
     use super::*;
     use crate::error::with_causes;
+    use crate::http::test_server::serve;
     use crate::retry::RetryError;
-    use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::thread::{self, JoinHandle};
     use tokio::task::spawn_blocking;
     use tokio::time::{Duration, timeout};
 
@@ -96,26 +95,6 @@ mod tests {
 
     fn client(url: String) -> TibberClient {
         TibberClient::new("token".to_string(), url, PriceResolution::QuarterHourly)
-    }
-
-    fn serve(status: &str, body: &str) -> (String, JoinHandle<String>) {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", server.local_addr().unwrap());
-        let length = body.len();
-        let answer = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}");
-
-        let request = thread::spawn(move || {
-            let (mut stream, _) = server.accept().unwrap();
-            let mut request = String::new();
-            // Wait for the request, the client rejects an answer that comes before it
-            stream.peek(&mut [0]).unwrap();
-            stream.write_all(answer.as_bytes()).unwrap();
-            // Closing with unread data would reset the connection before the client has the answer
-            stream.read_to_string(&mut request).unwrap();
-            request
-        });
-
-        (url, request)
     }
 
     async fn price_from_answer(status: &str, body: &str) -> Result<(f64, String), TibberError> {

@@ -1,6 +1,7 @@
 use super::error::ShellyError;
 use super::types::ShellyRequest;
 use crate::http::REQUEST_TIMEOUT;
+use reqwest::redirect::Policy;
 
 pub struct ShellyClient {
     api_token: String,
@@ -13,10 +14,7 @@ impl ShellyClient {
         Self {
             api_token,
             api_url,
-            // The API token is part of the URL, so never send it unencrypted
-            client: reqwest::Client::builder()
-                .https_only(true)
-                .timeout(REQUEST_TIMEOUT)
+            client: client_builder()
                 .build()
                 .expect("failed to build HTTP client"),
         }
@@ -28,7 +26,8 @@ impl ShellyClient {
         let request_body = ShellyRequest { price };
 
         // Strip the URL from errors so the API token does not end up in logs
-        self.client
+        let response = self
+            .client
             .post(&url)
             .json(&request_body)
             .send()
@@ -36,17 +35,80 @@ impl ShellyClient {
             .and_then(reqwest::Response::error_for_status)
             .map_err(reqwest::Error::without_url)?;
 
+        // Not covered by error_for_status, which only reports 4xx and 5xx
+        if response.status().is_redirection() {
+            return Err(ShellyError::Redirected(response.status()));
+        }
+
         Ok(())
     }
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
+    // The API token is part of the URL, so never send it unencrypted. Following a redirect could
+    // lose the price or reveal the token to another server in the Referer header.
+    reqwest::Client::builder()
+        .https_only(true)
+        .redirect(Policy::none())
+        .timeout(REQUEST_TIMEOUT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::with_causes;
+    use crate::http::test_server::serve;
     use crate::retry::RetryError;
     use std::net::TcpListener;
     use tokio::time::{Duration, timeout};
+
+    async fn send_price_to_server(status: &str) -> Result<(), ShellyError> {
+        let (url, _) = serve(status, "");
+        let client = ShellyClient {
+            // The test server has no certificate
+            client: client_builder().https_only(false).build().unwrap(),
+            ..ShellyClient::new("secret".to_string(), url)
+        };
+
+        client.send_price(0.2866).await
+    }
+
+    #[tokio::test]
+    async fn accepts_successful_answer() {
+        assert!(send_price_to_server("200 OK").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn does_not_follow_redirect() {
+        for status in [
+            "301 Moved Permanently",
+            "302 Found",
+            "303 See Other",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
+            let (target, _) = serve("200 OK", "");
+            let redirect = format!("{status}\r\nLocation: {target}/secret");
+
+            let error = send_price_to_server(&redirect).await.unwrap_err();
+
+            assert_eq!(
+                with_causes(&error),
+                format!("Shelly API answered with a redirect ({status}), which is not followed")
+            );
+            assert!(!error.is_permanent(), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_redirect_without_target() {
+        let error = send_price_to_server("302 Found").await.unwrap_err();
+
+        assert_eq!(
+            with_causes(&error),
+            "Shelly API answered with a redirect (302 Found), which is not followed"
+        );
+    }
 
     #[tokio::test]
     async fn names_cause_of_failed_request_without_token() {
