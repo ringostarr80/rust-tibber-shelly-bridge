@@ -114,6 +114,32 @@ fn warns_about_directory_instead_of_dotenv_file() {
 }
 
 #[test]
+fn warns_about_directory_without_access_instead_of_dotenv_file() {
+    let dir = create_dir("locked_directory");
+    let locked = create_dir("locked_directory/.env");
+
+    let log = run_and_fail_without_access(&dir, &locked);
+
+    assert!(log.contains("Ignoring .env: it is a directory"), "{log}");
+    assert!(log.contains(NOT_READ), "{log}");
+}
+
+#[test]
+fn accepts_null_device_as_empty_dotenv_file() {
+    let dir = create_dir("null_device");
+    // Left over from the previous run
+    let _ = fs::remove_file(dir.join(".env"));
+    symlink("/dev/null", dir.join(".env")).unwrap();
+
+    let log = run_and_fail(&dir, &[]);
+
+    assert!(
+        log.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
+        "{log}"
+    );
+}
+
+#[test]
 fn accepts_start_directory_without_access() {
     let dir = create_dir("no_access");
 

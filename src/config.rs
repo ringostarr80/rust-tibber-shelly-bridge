@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::env::{self, VarError};
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::PathBuf;
 
@@ -185,12 +185,32 @@ fn open_dotenv(path: &str) -> io::Result<File> {
     }
 
     let metadata = fs::metadata(path)?;
+    // Check before opening, a directory without access and any directory on Windows report a missing
+    // permission instead
+    if metadata.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
     // Check before opening, a named pipe blocks until another program writes to it
-    if !metadata.is_file() && !metadata.is_dir() {
+    if !metadata.is_file() && !is_null_device(&metadata) {
         return Err(io::Error::other("not a regular file"));
     }
 
     File::open(path)
+}
+
+/// Mounting /dev/null over a file is a common way to hide it from a container
+#[cfg(unix)]
+fn is_null_device(metadata: &Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    // Compare the device and not the path, a mount keeps the path of the hidden file
+    metadata.file_type().is_char_device()
+        && fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == metadata.rdev())
+}
+
+#[cfg(not(unix))]
+fn is_null_device(_: &Metadata) -> bool {
+    false
 }
 
 /// Returns nothing if there is no file to read
