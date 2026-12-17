@@ -8,7 +8,6 @@ use std::fmt;
 pub enum ShellyError {
     RequestFailed(reqwest::Error),
     Redirected(StatusCode),
-    JsonParseFailed(serde_json::Error),
 }
 
 impl fmt::Display for ShellyError {
@@ -19,7 +18,6 @@ impl fmt::Display for ShellyError {
                 f,
                 "Shelly API answered with a redirect ({status}), which is not followed"
             ),
-            ShellyError::JsonParseFailed(_) => write!(f, "JSON parsing failed"),
         }
     }
 }
@@ -29,7 +27,6 @@ impl Error for ShellyError {
         match self {
             ShellyError::RequestFailed(err) => Some(err),
             ShellyError::Redirected(_) => None,
-            ShellyError::JsonParseFailed(err) => Some(err),
         }
     }
 }
@@ -38,7 +35,7 @@ impl RetryError for ShellyError {
     fn is_permanent(&self) -> bool {
         match self {
             ShellyError::RequestFailed(err) => http::is_permanent(err),
-            ShellyError::Redirected(_) | ShellyError::JsonParseFailed(_) => false,
+            ShellyError::Redirected(_) => false,
         }
     }
 }
@@ -46,11 +43,5 @@ impl RetryError for ShellyError {
 impl From<reqwest::Error> for ShellyError {
     fn from(err: reqwest::Error) -> Self {
         ShellyError::RequestFailed(err)
-    }
-}
-
-impl From<serde_json::Error> for ShellyError {
-    fn from(err: serde_json::Error) -> Self {
-        ShellyError::JsonParseFailed(err)
     }
 }
