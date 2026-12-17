@@ -37,7 +37,7 @@ The binary will be located at `target/release/rust-tibber-shelly-bridge`.
 
 The tool uses environment variables for configuration. The easiest way is to copy the `.env_sample` file to `.env` and edit it to your needs.
 
-The tool reads `.env` only from the directory you start it in. If it has no access to this directory, it runs without the file. Variables set in the environment take precedence over the file. If the file is faulty or sets a variable more than once, the tool exits, even if the environment contains all required variables.
+The tool reads `.env` only from the directory you start it in. If there is no such file or no access to this directory, it runs without the file and logs that. It also logs a warning if it ignores a `.env` file in a parent directory or a directory named `.env`. Variables set in the environment take precedence over the file. If the file is faulty or sets a variable more than once, the tool exits, even if the environment contains all required variables.
 
 ### Environment Variables in Detail
 

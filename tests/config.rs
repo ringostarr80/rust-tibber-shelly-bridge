@@ -12,6 +12,8 @@ use std::time::Duration;
 
 const TOOL: &str = env!("CARGO_BIN_EXE_rust-tibber-shelly-bridge");
 
+const NOT_READ: &str = "No .env file read, using only environment variables and defaults";
+
 // Incomplete on purpose, so that the tool never sends a request
 const DOTENV: &str = "TIBBER_ACCESS_TOKEN=token-from-file\n";
 
@@ -84,10 +86,31 @@ fn reads_dotenv_file_only_from_start_directory() {
         log_in_parent.contains("SHELLY_API_TOKEN environment variable must be set"),
         "{log_in_parent}"
     );
+    assert!(!log_in_parent.contains(NOT_READ), "{log_in_parent}");
     assert!(
         log_in_child.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
         "{log_in_child}"
     );
+    let ignored = parent.canonicalize().unwrap().join(".env");
+    assert!(
+        log_in_child.contains(&format!(
+            "Ignoring {}: only a .env file in the start directory is read",
+            ignored.display()
+        )),
+        "{log_in_child}"
+    );
+    assert!(log_in_child.contains(NOT_READ), "{log_in_child}");
+}
+
+#[test]
+fn warns_about_directory_instead_of_dotenv_file() {
+    let dir = create_dir("directory");
+    create_dir("directory/.env");
+
+    let log = run_and_fail(&dir, &[]);
+
+    assert!(log.contains("Ignoring .env: it is a directory"), "{log}");
+    assert!(log.contains(NOT_READ), "{log}");
 }
 
 #[test]
@@ -100,6 +123,11 @@ fn accepts_start_directory_without_access() {
         log.contains("TIBBER_ACCESS_TOKEN environment variable must be set"),
         "{log}"
     );
+    assert!(
+        log.contains("Ignoring a possible .env file: no access to the start directory"),
+        "{log}"
+    );
+    assert!(log.contains(NOT_READ), "{log}");
 }
 
 #[test]

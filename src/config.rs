@@ -4,6 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::path::PathBuf;
 
 use reqwest::Url;
 
@@ -58,7 +59,16 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
-        let content = read_dotenv(open_dotenv(".env"))?;
+        let content = read_dotenv(open_dotenv(".env"))?.unwrap_or_else(|| {
+            if let Some(path) = find_dotenv_in_parents() {
+                log::warn!(
+                    "Ignoring {}: only a .env file in the start directory is read",
+                    path.display()
+                );
+            }
+            log::info!("No .env file read, using only environment variables and defaults");
+            String::new()
+        });
         let dotenv = parse_dotenv(&content)?;
         // Before dotenvy changes the environment, it replaces variables with invalid characters
         let config = Self::from_sources(|name| env::var(name), &dotenv)?;
@@ -170,6 +180,7 @@ fn open_dotenv(path: &str) -> io::Result<File> {
     if let Err(error) = fs::symlink_metadata(path)
         && error.kind() == io::ErrorKind::PermissionDenied
     {
+        log::warn!("Ignoring a possible .env file: no access to the start directory");
         return Err(io::ErrorKind::NotFound.into());
     }
 
@@ -182,16 +193,33 @@ fn open_dotenv(path: &str) -> io::Result<File> {
     File::open(path)
 }
 
-fn read_dotenv(file: io::Result<impl Read>) -> Result<String, ConfigError> {
+/// Returns nothing if there is no file to read
+fn read_dotenv(file: io::Result<impl Read>) -> Result<Option<String>, ConfigError> {
     match file.and_then(io::read_to_string) {
         // dotenvy's iterator fails on a byte order mark and on whitespace at the end of the file
-        Ok(content) => Ok(content.trim_start_matches('\u{feff}').to_string() + "\n"),
+        Ok(content) => Ok(Some(
+            content.trim_start_matches('\u{feff}').to_string() + "\n",
+        )),
         Err(error) => match error.kind() {
+            io::ErrorKind::NotFound => Ok(None),
             // Docker creates a directory if the file to mount does not exist
-            io::ErrorKind::NotFound | io::ErrorKind::IsADirectory => Ok(String::new()),
+            io::ErrorKind::IsADirectory => {
+                log::warn!("Ignoring .env: it is a directory");
+                Ok(None)
+            }
             _ => Err(ConfigError::DotenvUnreadable(error)),
         },
     }
+}
+
+/// Many tools also read the .env file of a parent directory, so the user may expect this here too
+fn find_dotenv_in_parents() -> Option<PathBuf> {
+    env::current_dir()
+        .ok()?
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join(".env"))
+        .find(|path| path.is_file())
 }
 
 fn parse_dotenv(content: &str) -> Result<HashMap<String, String>, ConfigError> {
@@ -416,7 +444,7 @@ mod tests {
     }
 
     fn dotenv(content: &[u8]) -> Result<HashMap<String, String>, ConfigError> {
-        read_dotenv(Ok(content)).and_then(|content| parse_dotenv(&content))
+        read_dotenv(Ok(content)).and_then(|content| parse_dotenv(&content.unwrap()))
     }
 
     /// Loads the variables of the process together with the content of a .env file
@@ -471,14 +499,14 @@ mod tests {
     fn accepts_missing_dotenv_file() {
         let content = read_dotenv(open_dotenv("does/not/exist/.env")).unwrap();
 
-        assert!(parse_dotenv(&content).unwrap().is_empty());
+        assert_eq!(content, None);
     }
 
     #[test]
     fn ignores_directory_instead_of_dotenv_file() {
         let content = read_dotenv(open_dotenv("src")).unwrap();
 
-        assert!(parse_dotenv(&content).unwrap().is_empty());
+        assert_eq!(content, None);
     }
 
     #[test]
