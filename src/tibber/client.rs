@@ -49,8 +49,7 @@ impl TibberClient {
         let response = self
             .client
             .post(&self.api_url)
-            .header("Authorization", format!("Bearer {}", self.access_token))
-            .header("Content-Type", "application/json")
+            .bearer_auth(&self.access_token)
             .json(&body)
             .send()
             .await?;
@@ -113,6 +112,20 @@ mod tests {
         let request = spawn_blocking(|| request.join().unwrap()).await.unwrap();
         assert!(request.contains("priceInfo(resolution: $resolution)"));
         assert!(request.contains(r#""variables":{"resolution":"QUARTER_HOURLY"}"#));
+    }
+
+    #[tokio::test]
+    async fn sends_token_and_content_type_once() {
+        let (url, request) = serve("200 OK", PRICE);
+
+        client(url).get_current_price().await.unwrap();
+
+        let request = spawn_blocking(|| request.join().unwrap()).await.unwrap();
+        let headers = request.to_lowercase();
+        assert_eq!(headers.matches("\r\ncontent-type:").count(), 1);
+        assert!(headers.contains("\r\ncontent-type: application/json\r\n"));
+        assert_eq!(headers.matches("\r\nauthorization:").count(), 1);
+        assert!(request.contains(": Bearer token\r\n"));
     }
 
     #[tokio::test]
