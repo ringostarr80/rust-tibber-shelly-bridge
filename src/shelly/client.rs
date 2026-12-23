@@ -1,5 +1,4 @@
 use super::error::ShellyError;
-use super::types::ShellyRequest;
 use crate::http;
 
 pub struct ShellyClient {
@@ -22,13 +21,11 @@ impl ShellyClient {
     pub async fn send_price(&self, price: f64) -> Result<(), ShellyError> {
         let url = format!("{}/{}", self.api_url, self.api_token);
 
-        let request_body = ShellyRequest { price };
-
         // Strip the URL from errors so the API token does not end up in logs
         let response = self
             .client
             .post(&url)
-            .json(&request_body)
+            .json(&serde_json::json!({ "price": price }))
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
@@ -55,17 +52,33 @@ mod tests {
     use crate::http::test_server::serve;
     use crate::retry::RetryError;
     use std::net::TcpListener;
+    use tokio::task::spawn_blocking;
     use tokio::time::{Duration, timeout};
 
-    async fn send_price_to_server(status: &str) -> Result<(), ShellyError> {
-        let (url, _) = serve(status, "");
-        let client = ShellyClient {
+    fn client(url: String) -> ShellyClient {
+        ShellyClient {
             // The test server has no certificate
             client: client_builder().https_only(false).build().unwrap(),
             ..ShellyClient::new("secret".to_string(), url)
-        };
+        }
+    }
 
-        client.send_price(0.2866).await
+    async fn send_price_to_server(status: &str) -> Result<(), ShellyError> {
+        let (url, _) = serve(status, "");
+
+        client(url).send_price(0.2866).await
+    }
+
+    #[tokio::test]
+    async fn sends_price_to_url_with_token() {
+        let (url, request) = serve("200 OK", "");
+
+        client(url).send_price(0.2866).await.unwrap();
+
+        // The server reads until the client closes the connection, so do not block the client
+        let request = spawn_blocking(|| request.join().unwrap()).await.unwrap();
+        assert!(request.starts_with("POST /secret HTTP/1.1\r\n"));
+        assert!(request.ends_with("\r\n\r\n{\"price\":0.2866}"));
     }
 
     #[tokio::test]
