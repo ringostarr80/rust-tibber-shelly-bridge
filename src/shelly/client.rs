@@ -1,7 +1,6 @@
 use super::error::ShellyError;
 use super::types::ShellyRequest;
-use crate::http::REQUEST_TIMEOUT;
-use reqwest::redirect::Policy;
+use crate::http;
 
 pub struct ShellyClient {
     api_token: String,
@@ -45,12 +44,8 @@ impl ShellyClient {
 }
 
 fn client_builder() -> reqwest::ClientBuilder {
-    // The API token is part of the URL, so never send it unencrypted. Following a redirect could
-    // lose the price or reveal the token to another server in the Referer header.
-    reqwest::Client::builder()
-        .https_only(true)
-        .redirect(Policy::none())
-        .timeout(REQUEST_TIMEOUT)
+    // The API token is part of the URL, so never send it unencrypted
+    http::client_builder().https_only(true)
 }
 
 #[cfg(test)]

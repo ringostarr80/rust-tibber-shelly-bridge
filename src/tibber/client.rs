@@ -1,7 +1,6 @@
 use super::error::TibberError;
 use super::types::{PriceResolution, TibberResponse};
-use crate::http::{self, REQUEST_TIMEOUT};
-use reqwest::redirect::Policy;
+use crate::http;
 
 pub struct TibberClient {
     access_token: String,
@@ -16,10 +15,7 @@ impl TibberClient {
             access_token,
             api_url,
             price_resolution,
-            // A redirect may lead to an unencrypted address, where anyone could forge the price
-            client: reqwest::Client::builder()
-                .redirect(Policy::none())
-                .timeout(REQUEST_TIMEOUT)
+            client: http::client_builder()
                 .build()
                 .expect("failed to build HTTP client"),
         }

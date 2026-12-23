@@ -1,8 +1,18 @@
-use reqwest::StatusCode;
+use reqwest::redirect::Policy;
+use reqwest::{Client, ClientBuilder, StatusCode};
 use std::time::Duration;
 
 // reqwest has no timeout by default, so a server that never answers would block the run and its retries
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The settings that both clients share
+pub fn client_builder() -> ClientBuilder {
+    // Following a redirect could lose the price, reveal the Shelly token to another server in the
+    // Referer header or lead to an unencrypted address, where anyone could forge the price
+    Client::builder()
+        .redirect(Policy::none())
+        .timeout(REQUEST_TIMEOUT)
+}
 
 pub fn is_permanent(error: &reqwest::Error) -> bool {
     let rejected = error.status().is_some_and(|status| {
