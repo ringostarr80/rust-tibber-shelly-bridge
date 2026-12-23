@@ -137,17 +137,16 @@ impl Config {
         };
 
         // Optional: Tibber Price Resolution (default: hourly prices)
-        let tibber_price_resolution = match optional("TIBBER_PRICE_RESOLUTION")? {
-            Some(value) => {
-                value
-                    .parse::<PriceResolution>()
-                    // Drop the original error, it contains the value and thereby possibly a token
-                    .map_err(|_| ConfigError::Invalid {
-                        name: "TIBBER_PRICE_RESOLUTION",
-                        reason: "expected HOURLY or QUARTER_HOURLY".to_string(),
-                    })?
+        let tibber_price_resolution = match optional("TIBBER_PRICE_RESOLUTION")?.as_deref() {
+            None | Some("HOURLY") => PriceResolution::Hourly,
+            Some("QUARTER_HOURLY") => PriceResolution::QuarterHourly,
+            // Do not show the value, it possibly contains a token
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    name: "TIBBER_PRICE_RESOLUTION",
+                    reason: "expected HOURLY or QUARTER_HOURLY".to_string(),
+                });
             }
-            None => PriceResolution::default(),
         };
 
         // Required: Shelly API Token
@@ -447,6 +446,20 @@ mod tests {
                     "{value:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn reads_price_resolution() {
+        for (value, expected) in [
+            ("HOURLY", PriceResolution::Hourly),
+            ("QUARTER_HOURLY", PriceResolution::QuarterHourly),
+        ] {
+            let config = load_with(&[("TIBBER_PRICE_RESOLUTION", value)])
+                .ok()
+                .unwrap();
+
+            assert_eq!(config.tibber_price_resolution, expected);
         }
     }
 
