@@ -7,7 +7,7 @@ mod tibber;
 
 use config::Config;
 use error::with_causes;
-use retry::retry_with_backoff;
+use retry::retry;
 use shelly::client::ShellyClient;
 use std::error::Error;
 use std::process::ExitCode;
@@ -34,7 +34,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         config.tibber_api_url,
         config.tibber_price_resolution,
     );
-    let (price, currency) = retry_with_backoff(
+    let (price, currency) = retry(
         || tibber_client.get_current_price(),
         config.max_retries,
         config.retry_delay_seconds,
@@ -44,7 +44,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     log::info!("Current price from Tibber: {} {}", price, currency);
 
     let shelly_client = ShellyClient::new(config.shelly_api_token, config.shelly_api_url);
-    retry_with_backoff(
+    retry(
         || shelly_client.send_price(price),
         config.max_retries,
         config.retry_delay_seconds,

@@ -8,11 +8,7 @@ pub trait RetryError: Error {
     fn is_permanent(&self) -> bool;
 }
 
-pub async fn retry_with_backoff<F, Fut, T, E>(
-    operation: F,
-    max_retries: u8,
-    delay_seconds: u8,
-) -> Result<T, E>
+pub async fn retry<F, Fut, T, E>(operation: F, max_retries: u8, delay_seconds: u8) -> Result<T, E>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = Result<T, E>>,
@@ -38,7 +34,7 @@ where
             with_causes(&error)
         );
 
-        sleep(Duration::from_secs(delay_seconds as u64)).await;
+        sleep(Duration::from_secs(u64::from(delay_seconds))).await;
     }
 }
 
@@ -77,7 +73,7 @@ mod tests {
             async move { result }
         };
 
-        let result = retry_with_backoff(operation, 3, 5).await;
+        let result = retry(operation, 3, 5).await;
 
         (result, attempts.get())
     }
@@ -121,7 +117,7 @@ mod tests {
             };
             let start = Instant::now();
 
-            let result = retry_with_backoff(operation, max_retries, 5).await;
+            let result = retry(operation, max_retries, 5).await;
 
             assert_eq!(result, Err(TestError::Temporary));
             assert_eq!(attempts.get(), u64::from(max_retries) + 1);
